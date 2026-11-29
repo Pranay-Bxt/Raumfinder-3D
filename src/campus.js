@@ -11,7 +11,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export class Campus {
   /**
    * hooks.show3D(building) -> { height }; hooks.floor(building, floorId) -> Promise; hooks.room(building, level, ref);
-   * hooks.noRoom(building, level, ref); hooks.orient(building, step) -> Promise<{k, n}>; hooks.closed()
+   * hooks.noRoom(building, level, ref); hooks.orient(building, step) -> Promise<{k, n}>; hooks.closed(); hooks.directions(building)
    */
   constructor(data, hooks, indoor, roomIndex) {
     this.data = data; this.hooks = hooks; this.indoor = (indoor && indoor.levels) || {};
@@ -46,7 +46,7 @@ export class Campus {
           <div class="cp-az"></div>
           <div class="cp-gridwrap"><button class="cp-nav cp-prev" title="Scroll left">‹</button><div class="cp-grid"></div><button class="cp-nav cp-next-page" title="Scroll right">›</button></div>
           <div class="cp-b">
-            <div class="cp-bhead"><div><h3></h3><p class="cp-addr"></p></div><button class="chip cp-3d">Show in 3D</button></div>
+            <div class="cp-bhead"><div><h3></h3><p class="cp-addr"></p></div><span class="cp-bbtns"><button class="chip cp-dir" title="Walking route to this building">Directions</button><button class="chip cp-3d">Show in 3D</button></span></div>
             <div class="cp-label">Floor <span class="cp-hint">(shown in 3D)</span></div><div class="cp-floors"></div>
             <p class="cp-est"></p><div class="cp-orient"></div>
           </div>
@@ -70,6 +70,7 @@ export class Campus {
     q('.cp-planbtn').onclick = () => this.showPlan(!this.planOpen);
     q('.cp-planclose').onclick = () => this.showPlan(false);
     q('.cp-3d').onclick = () => this.b && this.hooks.show3D(this.b);
+    q('.cp-dir').onclick = () => this.b && this.hooks.directions && this.hooks.directions(this.b);
     this.el.querySelectorAll('.cp-tabs button[data-t]').forEach((b) => (b.onclick = () => this.setTab(b.dataset.t)));
     const grid = q('.cp-grid');
     q('.cp-prev').onclick = () => grid.scrollBy({ left: -grid.clientWidth, behavior: 'smooth' });
@@ -123,7 +124,8 @@ export class Campus {
     if (b) { this.letter = letterOf(b.name); this.select(b); this.scrollToCard(); } else this.renderList();
     this.q('.cp-rsearch').focus({ preventScroll: true });
   }
-  close() { if (!this.isOpen) return; this.isOpen = false; this.el.style.display = 'none'; this.showPlan(false); this.hooks.closed && this.hooks.closed(); }
+  /** keep = true: hide the panel but leave the building, floor and room shown in 3D (e.g. for directions) */
+  close(keep = false) { if (!this.isOpen) return; this.isOpen = false; this.el.style.display = 'none'; this.showPlan(false); if (!keep && this.hooks.closed) this.hooks.closed(); }
   toggle() { this.isOpen ? this.close() : this.open(); }
   scrollToCard() { const c = this.q('.cp-card.on'), g = this.q('.cp-grid'); if (c) g.scrollLeft = c.offsetLeft - g.offsetLeft - 4; }
 
@@ -214,7 +216,7 @@ export class Campus {
     const b = this.byId(r.id), fid = r.level < 0 ? String(r.level) : String(r.level).padStart(2, '0');
     this.isOpen = true; this.el.style.display = 'flex';
     this.letter = letterOf(b.name);
-    Promise.resolve(this.select(b, fid)).then(() => {
+    return Promise.resolve(this.select(b, fid)).then(() => {
       this.scrollToCard();
       if (r.estimated || r.unplaced) this.hooks.noRoom && this.hooks.noRoom(b, r.level, r.ref, r.unplaced ? 'unplaced' : 'estimated'); else this.hooks.room && this.hooks.room(b, r.level, r.ref || r.name);
     });

@@ -23,6 +23,7 @@ import * as AUDIO from './audio.js';
 import { Campus } from './campus.js';
 import { FloorStack } from './floors.js';
 import { IndoorView } from './indoor.js';
+import { Route } from './route.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
@@ -149,11 +150,15 @@ function showHint() {
   const h = $('#hint'); h.innerHTML = HINTS[mode]; h.style.opacity = 0.95;
   clearTimeout(hintTimer); hintTimer = setTimeout(() => (h.style.opacity = 0), 10000);
 }
+/** where the current mode "is": the view centre when exploring, else the plane, boat, bike, car or tram */
+function hereXZ() {
+  return mode === 'explore' ? [controls.target.x, controls.target.z] : mode === 'fly' ? [fly.pos.x, fly.pos.z] : mode === 'boat' ? [boat.x, boat.z] : mode === 'penalty' ? [penalty.p.cx, penalty.p.cz] : mode === 'hoops' ? [court.cx, court.cz] : mode === 'tram' ? (tramGame.active ? (({ x, z }) => [x, z])(tramGame.route.at(tramGame.s)) : [camera.position.x, camera.position.z]) : mode === 'car' ? [car.x, car.z] : [bike.x, bike.z];
+}
 function setMode(m) {
   if (m === mode) return;
   tween = null;
-  // where the current mode "is", so the next one starts there
-  const here = mode === 'explore' ? [controls.target.x, controls.target.z] : mode === 'fly' ? [fly.pos.x, fly.pos.z] : mode === 'boat' ? [boat.x, boat.z] : mode === 'penalty' ? [penalty.p.cx, penalty.p.cz] : mode === 'hoops' ? [court.cx, court.cz] : mode === 'tram' ? (tramGame.active ? (({ x, z }) => [x, z])(tramGame.route.at(tramGame.s)) : [camera.position.x, camera.position.z]) : mode === 'car' ? [car.x, car.z] : [bike.x, bike.z];
+  if (route) route.stopPlay();
+  const here = hereXZ(); // so the next mode starts there
   const d = camera.getWorldDirection(new THREE.Vector3());
   const yaw = Math.atan2(-d.x, -d.z);
   if (mode === 'boat') boat.exit();
@@ -203,7 +208,7 @@ addEventListener('keydown', (e) => {
   if (e.key === '/') { e.preventDefault(); $('#search').focus(); return; }
   AUDIO.initAudio();
   if (e.code === 'KeyU' && (mode === 'explore' || mode === 'fly' || mode === 'bike' || mode === 'boat' || mode === 'car')) { toggleUI(); return; }
-  if (e.code === 'Escape') { if (closePops()) return; if (campus && campus.isOpen) { campus.close(); return; } if (photo.on) { photo.setOn(false); return; } setMode('explore'); return; }
+  if (e.code === 'Escape') { if (closePops()) return; if (route && route.picking) { route.setPicking(false); return; } if (route && route.stopPlay()) return; if (campus && campus.isOpen) { campus.close(); return; } if (route && route.isOpen) { route.close(); return; } if (photo.on) { photo.setOn(false); return; } setMode('explore'); return; }
   if (mode === 'tram') {
     if (e.code === 'Space') { if (!e.repeat && tramGame.active) tramGame.toggleDoors(); e.preventDefault(); return; }
     if (e.code === 'KeyH') { tramGame.bell(); return; }
@@ -238,7 +243,7 @@ addEventListener('blur', () => keys.clear());
 // pointer: drag-look in fly/boat/bike, click-to-inspect in explore
 let down = null;
 const setDrag = (v) => { boat.dragging = fly.dragging = bike.dragging = car.dragging = v; };
-canvas.addEventListener('pointerdown', (e) => { down = { moved: 0 }; setDrag(true); if (mode === 'penalty' && e.button === 0) penalty.press(); if (mode === 'hoops' && e.button === 0) hoops.press(); });
+canvas.addEventListener('pointerdown', (e) => { down = { moved: 0 }; setDrag(true); if (route && mode === 'explore') route.stopPlay(); if (mode === 'penalty' && e.button === 0) penalty.press(); if (mode === 'hoops' && e.button === 0) hoops.press(); });
 addEventListener('pointermove', (e) => {
   if (mode === 'penalty') penalty.aim(e.clientX, e.clientY);
   if (mode === 'hoops') hoops.aimAt(e.clientX);
@@ -255,7 +260,7 @@ addEventListener('pointerup', (e) => {
   if (mode === 'penalty') penalty.release();
   if (mode === 'hoops') hoops.release();
   if (down && down.moved < 6 && photo.on && e.target === canvas) photo.capture();
-  if (down && down.moved < 6 && mode === 'explore' && e.target === canvas) pick(e.clientX, e.clientY);
+  if (down && down.moved < 6 && mode === 'explore' && e.target === canvas) { if (route && route.picking) pickStart(e.clientX, e.clientY); else pick(e.clientX, e.clientY); }
   down = null;
 });
 
@@ -281,7 +286,7 @@ function stepTween(dt) {
 }
 
 // ---------- labels, search, presets ----------
-let campus = null, floorStack = new FloorStack(scene), indoorView = new IndoorView(scene), lastCampus = null;
+let campus = null, floorStack = new FloorStack(scene), indoorView = new IndoorView(scene), lastCampus = null, route = null, lastRoom = null;
 if (campusData) for (const b of campusData.buildings) { const [x, z] = project(b.points[0][0], b.points[0][1]); data.labels.push({ n: b.name.length > 30 ? b.name.slice(0, 29) + '…' : b.name, k: 'campus', id: b.id, x, z, p: 0 }); }
 const labels = new Labels($('#labels'), data.labels, camera, (l) => { if (l.hoops) { setMode('hoops'); return; } if (l.k === 'campus' && campus) campus.open(l.id); else flyTo(l.x, l.z, l.k === 'district' ? 900 : 380); });
 const pipFlat = (x, z, r) => { let ins = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1]; if ((az > z) !== (bz > z) && x < ((bx - ax) * (z - az)) / (bz - az) + ax) ins = !ins; } return ins; };
@@ -380,6 +385,7 @@ async function showCampusFloor(b, floorId) {
 /** a room was chosen (search or click): highlight it and fly close */
 function focusRoom(ref) {
   const p = indoorView.focus(ref);
+  if (p) lastRoom = p;
   if (p) { flyTo(p.x, p.z, 75); showRoomInfo(p.rec); }
   return p;
 }
@@ -389,6 +395,7 @@ function noRoomInfo(b, lvl, ref, why = 'estimated') {
   selected = true;
   $('#info').innerHTML = '<h3>Room ' + esc(ref) + '</h3><div class="sub">' + esc(b.name) + ' (' + b.code + ') · Etage ' + lvl + '</div><div class="row"><span style="color:#e8c45a">' + (why === 'unplaced' ? 'Etage ' + lvl + ' is certain (from the TU floor plan), but the plan of this floor could not be lined up with the 3D building yet, so the room is not drawn. Find it on the official plan:' : 'Floor estimated from the room number. This room is not mapped in 3D yet; find it on the official plan.') + '</span></div>';
   const r = document.createElement('div'); r.className = 'row'; r.innerHTML = '<button class="chip on">Open floor plan (Etage ' + lvl + ')</button>'; r.firstChild.onclick = () => campus.openFloor(b.id, fid); $('#info').appendChild(r);
+  addDirections({ id: b.id, level: lvl, ref, unplaced: why === 'unplaced', estimated: why !== 'unplaced' });
 }
 function showRoomInfo(rec) {
   if (!lastCampus) return;
@@ -398,6 +405,13 @@ function showRoomInfo(rec) {
     + '<div class="row"><span style="color:var(--dim)">' + (b.navRooms ? 'Room outline: TU Dresden Campus Navigator (© TU Dresden)' : 'Mapped in OpenStreetMap') + '</span></div>';
   const r = document.createElement('div'); r.className = 'row'; r.innerHTML = '<button class="chip on">Open floor plan (Etage ' + lvl + ')</button>';
   r.firstChild.onclick = () => campus.openFloor(b.id, fid); $('#info').appendChild(r);
+  if (rec[1] || rec[2]) addDirections({ id: b.id, level: lvl, ref: rec[1] || rec[2] });
+}
+/** a "Directions" chip under the room card */
+function addDirections(r) {
+  if (!route) return;
+  const row = $('#info').lastElementChild, x = document.createElement('button'); x.className = 'chip'; x.textContent = 'Directions'; x.title = 'Walking route to this room';
+  x.style.marginLeft = '6px'; x.onclick = () => route.toRoom(r); row.appendChild(x);
 }
 function addCampusButton(ring) {
   const cb = campus && campus.byRing(ring);
@@ -410,8 +424,20 @@ function addCampusButton(ring) {
 // TU Dresden buildings: navy roofs + neon underglow
 const campusStyle = campusData ? styleCampus(scene, world, data, campusData, indoorData) : null;
 if (campusData) {
-  campus = new Campus(campusData, { show3D: showCampusBuilding, floor: showCampusFloor, room: (b, lvl, ref) => focusRoom(ref), noRoom: noRoomInfo, orient: orientCampus, closed: () => clearSelection() }, indoorData, roomIndex);
+  campus = new Campus(campusData, { show3D: showCampusBuilding, floor: showCampusFloor, room: (b, lvl, ref) => focusRoom(ref), noRoom: noRoomInfo, orient: orientCampus, closed: () => clearSelection(), directions: (b) => route && route.toBuilding(b) }, indoorData, roomIndex);
   $('#campusBtn').onclick = () => campus.toggle();
+  // walking directions to any room or TU building
+  route = new Route(scene, world, data, {
+    campus, labels: data.labels, camera, controls, flyTo, here: hereXZ, stopTween: () => (tween = null),
+    rowsOf: (b) => campusRows(b).map((r) => r.ring),
+    showRoom: (r) => campus.selectRoom(r),
+    showBuilding: (b) => Promise.resolve(campus.select(b)),
+    roomState: () => {
+      if (!indoorView.active || !lastRoom || !lastCampus) return null;
+      const cen = (q) => { let x = 0, z = 0; for (let i = 0; i < q.length; i += 2) { x += q[i]; z += q[i + 1]; } return [x / (q.length / 2), z / (q.length / 2)]; };
+      return { x: lastRoom.x, z: lastRoom.z, y0: indoorView.y0, fh: indoorView.fh, stairs: indoorView.recs.filter((q) => q[0] === 's').map((q) => cen(q[3])) };
+    },
+  });
 } else $('#campusBtn').style.display = 'none';
 const findLabel = (q) => data.labels.find((l) => l.k !== 'street' && l.n === q) || data.labels.find((l) => l.k !== 'street' && l.n.includes(q));
 const PRESETS = [
@@ -466,7 +492,15 @@ search.addEventListener('blur', () => setTimeout(() => (results.style.display = 
 // ---------- inspector ----------
 const ray = new THREE.Raycaster();
 let highlight = null, selected = false;
-function clearSelection() { if (highlight) { scene.remove(highlight); highlight.geometry.dispose(); highlight = null; } selected = false; floorStack.clear(); indoorView.clear(); }
+function clearSelection() { if (highlight) { scene.remove(highlight); highlight.geometry.dispose(); highlight = null; } selected = false; floorStack.clear(); indoorView.clear(); lastRoom = null; }
+/** directions: the start point picked on the map (a building or the ground) */
+function pickStart(cx, cy) {
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
+  const hit = world.bGroup.visible ? ray.intersectObjects(world.bGroup.children, false)[0] : null;
+  const p = hit ? hit.point : ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+  if (p) route.pickAt(p.x, p.z);
+}
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const hex6 = (n) => '#' + n.toString(16).padStart(6, '0');
 function pick(cx, cy) {
@@ -554,9 +588,10 @@ function updateInfo() {
 }
 
 // ---------- time, seasons & weather ----------
-let T = nowBerlin(), live = true, season = 'autumn';
+let T = nowBerlin(), season = 'autumn', tod = 'day', hashTime = false;
 const pad = (n) => String(n).padStart(2, '0');
 let sunTimes = {};
+/** sunrise, sunset and solar noon (minutes after midnight, Berlin time) for the current date */
 function computeSunTimes() {
   let rise = null, set = null, noon = 720, best = -9, prev = null;
   for (let m = 0; m < 1440; m += 2) {
@@ -566,42 +601,27 @@ function computeSunTimes() {
     prev = a;
   }
   sunTimes = { rise: rise ?? 0, set: set ?? 1439, noon };
-  const pc = (m) => ((m / 1439) * 100).toFixed(1) + '%', st = $('#time').style;
-  st.setProperty('--sr0', pc(sunTimes.rise - 60)); st.setProperty('--sr', pc(sunTimes.rise)); st.setProperty('--sr1', pc(sunTimes.rise + 70));
-  st.setProperty('--ss0', pc(sunTimes.set - 70)); st.setProperty('--ss', pc(sunTimes.set)); st.setProperty('--ss1', pc(sunTimes.set + 60));
-  $('#sr').textContent = `Sunrise ${pad(sunTimes.rise / 60 | 0)}:${pad(sunTimes.rise % 60)}`;
-  $('#ss').textContent = `Sunset ${pad(sunTimes.set / 60 | 0)}:${pad(sunTimes.set % 60)}`;
 }
+// time of day is just three buttons: Day (sun at its highest), Evening (golden hour) and Night
+const todMin = (t) => clamp(Math.round({ day: sunTimes.noon, evening: sunTimes.set - 35, night: 22 * 60 + 30 }[t]), 0, 1439);
 function applyTime() {
-  const ms = berlinToUtc(T);
-  env.setTime(ms);
-  const tz = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', timeZoneName: 'short' }).formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName').value;
-  $('#clock').innerHTML = `${pad(T.min / 60 | 0)}:${pad(T.min % 60)}<small>${tz}</small>`;
-  $('#time').value = T.min;
-  $('#date').value = `${T.y}-${pad(T.m)}-${pad(T.d)}`;
-  $('#sunAlt').textContent = `Sun ${env.alt >= 0 ? '+' : ''}${env.alt.toFixed(0)}° ${env.alt > 0 ? 'above' : 'below'} horizon`;
-  $('#nowBtn').classList.toggle('on', live);
+  env.setTime(berlinToUtc(T));
+  $$('[data-tod]').forEach((x) => x.classList.toggle('on', x.dataset.tod === tod));
 }
+function setTod(t) { tod = t; T.min = todMin(t); applyTime(); }
 const SEASON_DATE = { spring: [4, 20], summer: [7, 15], autumn: [10, 25], winter: [1, 15] };
 function setSeason(s, moveDate) {
   season = s;
   $$('[data-s]').forEach((x) => x.classList.toggle('on', x.dataset.s === s));
   $('[data-w=rain]').textContent = s === 'winter' ? 'Snow' : 'Rain';
-  if (moveDate) { [T.m, T.d] = SEASON_DATE[s]; live = false; computeSunTimes(); }
+  if (moveDate) { [T.m, T.d] = SEASON_DATE[s]; computeSunTimes(); T.min = todMin(tod); }
   env.setSeason(s);
   people.setSeason(s);
   leaves.setSeason(s);
   applyTime();
 }
 $$('[data-s]').forEach((b) => (b.onclick = () => setSeason(b.dataset.s, true)));
-$('#time').addEventListener('input', (e) => { T.min = +e.target.value; live = false; applyTime(); });
-$('#date').addEventListener('change', (e) => { const [y, m, d] = e.target.value.split('-').map(Number); if (y) { T = { ...T, y, m, d }; live = false; computeSunTimes(); applyTime(); } });
-$('#nowBtn').onclick = () => { T = nowBerlin(); live = true; computeSunTimes(); applyTime(); };
-$$('[data-t]').forEach((b) => (b.onclick = () => {
-  T.min = { sunrise: sunTimes.rise + 12, noon: sunTimes.noon, golden: sunTimes.set - 40, night: 22 * 60 + 30 }[b.dataset.t];
-  T.min = clamp(T.min, 0, 1439); live = false; applyTime();
-}));
-setInterval(() => { if (live) { T = nowBerlin(); applyTime(); } }, 30000);
+$$('[data-tod]').forEach((b) => (b.onclick = () => setTod(b.dataset.tod)));
 $$('[data-w]').forEach((b) => (b.onclick = () => {
   $$('[data-w]').forEach((x) => x.classList.toggle('on', x === b));
   env.setWeather(b.dataset.w);
@@ -656,8 +676,8 @@ $('#shareBtn').onclick = async () => {
   }
   camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(sph));
   const t = +h.get('t'), d = (h.get('d') || '').split('-').map(Number);
-  if (h.has('t') && t >= 0 && t < 1440) { T.min = t; live = false; }
-  if (d.length === 3 && d.every((v) => v > 0)) { T = { ...T, y: d[0], m: d[1], d: d[2] }; live = false; }
+  if (h.has('t') && t >= 0 && t < 1440) { T.min = t; hashTime = true; }
+  if (d.length === 3 && d.every((v) => v > 0)) T = { ...T, y: d[0], m: d[1], d: d[2] };
   if (SEASON_DATE[h.get('s')]) season = h.get('s');
 })();
 
@@ -670,6 +690,9 @@ function fitViewport() {
   renderer.setSize(w, h, false); composer.setPixelRatio(PR); composer.setSize(w, h); camera.aspect = w / h;
 }
 computeSunTimes();
+// a shared link keeps its exact time (and lights up the nearest button); otherwise start in daylight
+if (hashTime) tod = T.min > sunTimes.set + 30 || T.min < sunTimes.rise ? 'night' : T.min > sunTimes.set - 120 ? 'evening' : 'day';
+else T.min = todMin(tod);
 setSeason(season, false);
 $('#stats').textContent = `${meta.counts.buildings.toLocaleString()} buildings · ${((maxX - minX) / 1000).toFixed(1)} × ${((maxZ - minZ) / 1000).toFixed(1)} km · ${meta.photoRoofs ? meta.photoRoofs.toLocaleString() + ' real roof colours' : meta.heightTaggedPct + '% surveyed heights'}`;
 const clock = new THREE.Timer();
@@ -678,8 +701,9 @@ function frame() {
   clock.update();
   const dt = Math.min(0.05, clock.getDelta()), time = clock.getElapsed();
   let range, near = 2;
+  const driving = route ? route.update(dt, time, env.nightF) && mode === 'explore' : false;
   if (mode === 'explore') {
-    stepTween(dt);
+    if (!driving) stepTween(dt);
     controls.target.x = clamp(controls.target.x, minX, maxX);
     controls.target.z = clamp(controls.target.z, minZ, maxZ);
     controls.target.y = 0;
@@ -753,4 +777,4 @@ function frame() {
 progress(100, 'Ready');
 requestAnimationFrame(frame);
 setTimeout(() => { $('#load').style.opacity = 0; setTimeout(() => $('#load').remove(), 700); showHint(); }, 150);
-window.__dresden = { campusStyle, campus, people, leaves, race, hoops, court, tramNet, tramGame, photo, penalty, sportsWorld, startPenalty: (i = 0) => { nextPitch = sportsWorld.pitches[i].userData.pitch; setMode('penalty'); }, scene, camera, controls, world, env, fly, boat, bike, car, setMode, setSeason, flyTo, renderer, keys };
+window.__dresden = { route, campusStyle, campus, people, leaves, race, hoops, court, tramNet, tramGame, photo, penalty, sportsWorld, startPenalty: (i = 0) => { nextPitch = sportsWorld.pitches[i].userData.pitch; setMode('penalty'); }, scene, camera, controls, world, env, fly, boat, bike, car, setMode, setSeason, flyTo, renderer, keys };
