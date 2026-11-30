@@ -195,7 +195,7 @@ function setMode(m) {
   }
   $$('#modes button').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
   $('#hud').style.display = m === 'explore' || m === 'penalty' || m === 'hoops' || m === 'tram' ? 'none' : 'block';
-  $('#left').style.display = $('#tools').style.display = m === 'penalty' || m === 'hoops' || m === 'tram' ? 'none' : '';
+  $('#left').style.display = m === 'penalty' || m === 'hoops' || m === 'tram' ? 'none' : '';
   if (m === 'penalty' || m === 'hoops' || m === 'tram') closePops();
   clearSelection();
   showHint();
@@ -207,6 +207,7 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   if (e.key === '/') { e.preventDefault(); $('#search').focus(); return; }
   AUDIO.initAudio();
+  if (e.code === 'KeyM') { setMenu(!$('#drawer').classList.contains('open')); return; }
   if (e.code === 'KeyU' && (mode === 'explore' || mode === 'fly' || mode === 'bike' || mode === 'boat' || mode === 'car')) { toggleUI(); return; }
   if (e.code === 'Escape') { if (closePops()) return; if (route && route.picking) { route.setPicking(false); return; } if (route && route.stopPlay()) return; if (campus && campus.isOpen) { campus.close(); return; } if (route && route.isOpen) { route.close(); return; } if (photo.on) { photo.setOn(false); return; } setMode('explore'); return; }
   if (mode === 'tram') {
@@ -243,7 +244,7 @@ addEventListener('blur', () => keys.clear());
 // pointer: drag-look in fly/boat/bike, click-to-inspect in explore
 let down = null;
 const setDrag = (v) => { boat.dragging = fly.dragging = bike.dragging = car.dragging = v; };
-canvas.addEventListener('pointerdown', (e) => { down = { moved: 0 }; setDrag(true); if (route && mode === 'explore') route.stopPlay(); if (mode === 'penalty' && e.button === 0) penalty.press(); if (mode === 'hoops' && e.button === 0) hoops.press(); });
+canvas.addEventListener('pointerdown', (e) => { closePops(); down = { moved: 0 }; setDrag(true); if (route && mode === 'explore') route.stopPlay(); if (mode === 'penalty' && e.button === 0) penalty.press(); if (mode === 'hoops' && e.button === 0) hoops.press(); });
 addEventListener('pointermove', (e) => {
   if (mode === 'penalty') penalty.aim(e.clientX, e.clientY);
   if (mode === 'hoops') hoops.aimAt(e.clientX);
@@ -455,7 +456,6 @@ for (const [name, lat, lon, dist] of PRESETS) {
   };
   $('#presets').appendChild(b);
 }
-{ const b = document.createElement('button'); b.className = 'chip on'; b.textContent = 'Basketball (play)'; b.onclick = () => { closePops(); setMode('hoops'); }; $('#presets').appendChild(b); }
 const KIND_NAME = { poi: 'Landmark', district: 'District', station: 'Station', stop: 'Tram stop', street: 'Street', campus: 'TU Dresden building', room: 'Room' };
 const search = $('#search'), results = $('#results');
 let hits = [], sel = 0;
@@ -630,13 +630,26 @@ $$('[data-w]').forEach((b) => (b.onclick = () => {
 
 // ---------- layers / share ----------
 // settings live in popups: each toolbar button toggles its own popup (one open at a time)
-function closePops() { let any = false; $$('.pop.open').forEach((p) => { p.classList.remove('open'); any = true; }); $$('#tools [data-pop]').forEach((b) => b.classList.remove('on')); return any; }
-$$('#tools [data-pop]').forEach((b) => (b.onclick = () => {
-  const p = $('#' + b.dataset.pop), open = !p.classList.contains('open');
-  closePops();
-  if (open) { p.classList.add('open'); b.classList.add('on'); }
-}));
-$$('.pop .pop-x').forEach((x) => (x.onclick = () => closePops()));
+// everything that is not navigation lives in the slide-in menu on the right
+function setMenu(on) { $('#drawer').classList.toggle('open', on); $('#menuBtn').classList.toggle('on', on); }
+/** close the menu; true if it was open */
+function closePops() { const was = $('#drawer').classList.contains('open'); setMenu(false); return was; }
+$('#menuBtn').onclick = () => setMenu(!$('#drawer').classList.contains('open'));
+$('.dr-x').onclick = () => setMenu(false);
+// picking a mode, game or place closes the menu so you see the result; time, season and layers keep it open
+$('#modes').addEventListener('click', (e) => { if (e.target.closest('button')) setMenu(false); });
+$('#presets').addEventListener('click', (e) => { if (e.target.closest('button')) setMenu(false); });
+$$('#games [data-game]').forEach((b) => {
+  const g = b.dataset.game;
+  if ((g === 'tram' && !tramGame) || (g === 'penalty' && !sportsWorld.pitches.length)) b.disabled = true;
+  b.onclick = () => {
+    setMenu(false); AUDIO.initAudio();
+    if (g === 'race') { if (mode !== 'fly') setMode('fly'); race.start(); }
+    else if (g === 'penalty') { nextPitch = sportsWorld.pitches[0].userData.pitch; setMode('penalty'); }
+    else setMode(g);
+    canvas.focus();
+  };
+});
 function toggleUI() { closePops(); document.body.classList.toggle('noui'); }
 $('#uiBtn').onclick = toggleUI; $('#uiRestore').onclick = toggleUI;
 $$('[data-layer]').forEach((c) => c.addEventListener('change', () => {
