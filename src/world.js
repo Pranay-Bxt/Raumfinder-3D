@@ -51,7 +51,17 @@ export function buildWorld(data, renderer) {
   const W = maxX - minX, H = maxZ - minZ;
   const group = new THREE.Group();
   const riverK = land.kinds.indexOf('river'), pondK = land.kinds.indexOf('pond');
-  const U = { uNight: { value: 0 }, uSnow: { value: 0 }, uWet: { value: 0 }, uSkyCol: { value: new THREE.Color('#9db7d8') } };
+  const U = { uNight: { value: 0 }, uSnow: { value: 0 }, uWet: { value: 0 }, uSkyCol: { value: new THREE.Color('#9db7d8') }, uFocus: { value: new THREE.Vector3() }, uFocusK: { value: 0 } };
+  /** spotlight on a searched building: this material fades to grey outside it (amt = how much) */
+  function addFocusDim(mat, amt) {
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = (sh, r) => {
+      if (prev) prev(sh, r);
+      sh.uniforms.uFocus = U.uFocus; sh.uniforms.uFocusK = U.uFocusK;
+      sh.vertexShader = 'varying vec3 vFW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 fw = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nfw = instanceMatrix * fw;\n#endif\nvFW = (modelMatrix * fw).xyz; }');
+      sh.fragmentShader = 'varying vec3 vFW;\nuniform vec3 uFocus; uniform float uFocusK;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n{ float dimF = uFocusK * smoothstep(uFocus.z, uFocus.z + 70.0, length(vFW.xz - uFocus.xy)) * ' + amt.toFixed(2) + '; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))) * 0.62, dimF); }');
+    };
+  }
 
   // ---------- masks (2 m / px) ----------
   // water: R = river, G = pond (blurred -> smooth banks);  solid: R = buildings, G = bridge decks
@@ -151,6 +161,7 @@ export function buildWorld(data, renderer) {
         float n = vn(vWPos.xz * 1.3) * 0.5 + vn(vWPos.xz * 0.11) * 0.5;
         diffuseColor.rgb *= 1.0 + (n - 0.5) * 0.22 * (1.0 - uAerial) * (1.0 - smoothstep(400.0, 2500.0, d) * 0.6); }`);
   };
+  addFocusDim(groundMat, 0.45);
   const ground = new THREE.Mesh(gg, groundMat);
   ground.receiveShadow = true;
   group.add(ground);
@@ -540,6 +551,7 @@ export function buildWorld(data, renderer) {
   const paint = (g, r, gr, b) => { const a = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) { a[i] = r; a[i + 1] = gr; a[i + 2] = b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g.index ? g.toNonIndexed() : g; };
   const treeGeo = mergeGeometries([paint(crown, 1, 1, 1), paint(trunk, 0.3, 0.21, 0.14)]);
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 });
+  addFocusDim(treeMat, 0.75);
   const all = trees.mapped.concat(trees.scattered), nT = all.length / 2;
   let seed = 7;
   const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -601,7 +613,7 @@ export function buildWorld(data, renderer) {
   bmat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vWPos; varying vec4 vB;\nattribute vec4 aB;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vB = aB;');
-    sh.fragmentShader = 'varying vec3 vWPos; varying vec4 vB;\nuniform float uNight, uSnow; uniform vec3 uSkyCol;\n' + NOISE + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    sh.fragmentShader = 'varying vec3 vWPos; varying vec4 vB;\nuniform float uNight, uSnow, uFocusK; uniform vec3 uSkyCol, uFocus;\n' + NOISE + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       {
         vec3 wn = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
         float up = abs(wn.y);
@@ -662,6 +674,10 @@ export function buildWorld(data, renderer) {
         roughnessFactor = mix(roughnessFactor, 0.12, glass);
         vec3 Vd = normalize(cameraPosition - vWPos);
         totalEmissiveRadiance += uSkyCol * glass * pow(1.0 - abs(dot(Vd, wn)), 3.0) * 0.5 * (1.0 - uNight);
+        // spotlight on a searched building: everything outside it fades to a darker grey
+        float dimF = uFocusK * smoothstep(uFocus.z, uFocus.z + 70.0, length(vWPos.xz - uFocus.xy)) * 0.8;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114))) * 0.62, dimF);
+        totalEmissiveRadiance *= 1.0 - dimF * 0.8;
       }`);
   };
   const bGroup = new THREE.Group();

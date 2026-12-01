@@ -22,12 +22,19 @@ function pill(text, on) {
 }
 
 export class IndoorView {
-  constructor(scene) { this.group = new THREE.Group(); scene.add(this.group); this.active = false; this.recs = []; this.tex = new Map(); this.focusG = null; }
+  constructor(scene) { this.group = new THREE.Group(); scene.add(this.group); this.active = false; this.recs = []; this.tex = new Map(); this.focusG = null; this.beamT = { value: 0 }; }
+  /** pulse the searched room */
+  update(time, night) {
+    this.beamT.value = time;
+    if (!this.focusG) return;
+    const p = 0.5 + 0.5 * Math.sin(time * 3.4), b = 0.8 + 0.3 * p - night * 0.15;
+    this.focusG.traverse((o) => { if (o.userData.pulse) { o.material.color.setRGB(0.03 * b, 0.85 * b, 0.3 * b); o.material.opacity = 0.82 + 0.16 * p; } });
+  }
   label(text, on) { const k = (on ? '*' : '') + text; let t = this.tex.get(k); if (!t) this.tex.set(k, (t = pill(text, on))); return t; }
   clear() {
     this.active = false; this.recs = [];
     for (const o of [...this.group.children]) { this.group.remove(o); o.geometry && o.geometry.dispose(); if (o.material) { o.material.map = null; o.material.dispose(); } }
-    this.fill = null;
+    this.fill = null; this.focusG = null;
   }
   /** recs: [kind, ref, name, flatRing][]; y0: floor level height; fh: floor height */
   show(recs, y0, fh) {
@@ -77,18 +84,30 @@ export class IndoorView {
   /** highlight every outline with this room number on the current floor; returns {x, z} of the first, or null */
   focus(ref) {
     if (this.focusG) { this.group.remove(this.focusG); this.focusG.traverse((o) => { o.geometry && o.geometry.dispose(); if (o.material) { o.material.map = null; o.material.dispose(); } }); this.focusG = null; }
+    if (this.fill) this.fill.material.opacity = 0.5;
     const want = String(ref).toLowerCase(), hits = this.recs.filter((r) => r[0] !== 'c' && (r[1].toLowerCase() === want || (r[2] && r[2].toLowerCase() === want)));
     if (!hits.length) return null;
     const g = new THREE.Group();
     for (const rec of hits) {
-      const geo = new THREE.ExtrudeGeometry(shapeOf(rec[3]), { depth: this.fh * 0.86, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, this.y0 + 0.04, 0);
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#2ecc71', transparent: true, opacity: 0.85, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
-      m.renderOrder = 15; g.add(m);
-      const [cx, cz] = centroid(rec[3]), sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.label(rec[1] || rec[2], true), transparent: true, depthTest: false }));
-      sp.scale.set(7, 2.33, 1); sp.position.set(cx, this.y0 + this.fh * 0.86 + 1.4, cz); sp.renderOrder = 16; g.add(sp);
+      const top = this.fh * 0.86, geo = new THREE.ExtrudeGeometry(shapeOf(rec[3]), { depth: top, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, this.y0 + 0.04, 0);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#2ecc71', transparent: true, opacity: 0.9, depthTest: false, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+      m.renderOrder = 15; m.userData.pulse = true; g.add(m);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, toneMapped: false }));
+      edges.renderOrder = 16; g.add(edges);
+      const [cx, cz] = centroid(rec[3]);
+      // a green beam from the room straight up through the roof, so you see where it is from far away
+      const bh = 150, beam = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.2, bh, 16, 1, true).translate(0, bh / 2, 0), new THREE.ShaderMaterial({
+        uniforms: { uT: this.beamT }, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+        blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform float uT; varying vec2 vUv; void main() { float a = smoothstep(0.0, 0.03, vUv.y) * pow(1.0 - vUv.y, 1.5) * (0.7 + 0.3 * sin(uT * 4.0 - vUv.y * 14.0)) * 0.6; gl_FragColor = vec4(vec3(0.1, 0.95, 0.4) * a, 0.0); }' }));
+      beam.position.set(cx, this.y0 + top + 3, cz); beam.renderOrder = 14; g.add(beam);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.label(rec[1] || rec[2], true), transparent: true, depthTest: false }));
+      sp.scale.set(10, 3.33, 1); sp.position.set(cx, this.y0 + top + 2, cz); sp.renderOrder = 17; g.add(sp);
     }
     g.traverse((o) => (o.frustumCulled = false));
     this.group.add(g); this.focusG = g;
+    if (this.fill) this.fill.material.opacity = 0.22; // the other rooms step back
     const [x, z] = centroid(hits[0][3]);
     return { x, z, rec: hits[0] };
   }

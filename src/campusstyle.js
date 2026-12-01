@@ -78,6 +78,6 @@ export function styleCampus(scene, world, data, campus, indoor) {
   const found = new Set(parts.map((p) => p.id));
   return {
     parts: parts.length, buildings: found.size,
-    update(time, night) { U.uTime.value = time; U.uInt.value = 0.45 + 1.9 * night; glow.visible = world.bGroup.visible; },
+    update(time, night, dim = 0) { U.uTime.value = time; U.uInt.value = (0.45 + 1.9 * night) * (1 - 0.75 * dim); glow.visible = world.bGroup.visible; },
   };
 }

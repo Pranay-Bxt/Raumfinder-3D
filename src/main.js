@@ -24,6 +24,7 @@ import { Campus } from './campus.js';
 import { FloorStack } from './floors.js';
 import { IndoorView } from './indoor.js';
 import { Route } from './route.js';
+import { Spotlight } from './spotlight.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
@@ -74,7 +75,8 @@ const sportsWorld = sports ? buildSports(sports, world) : { group: new THREE.Gro
 scene.add(sportsWorld.group);
 // people, DVB tram line 11 and the tram simulator
 const people = new People(scene, data.roads.ways, { world });
-const leaves = new Leaves(scene, world); // fallen + wind-blown leaves near the camera
+const leaves = new Leaves(scene, world);
+const spot = new Spotlight(scene, world); // makes a searched TU building pop // fallen + wind-blown leaves near the camera
 let tramNet = null, tramGame = null;
 if (tramData) {
   tramNet = new TramNetwork(scene, TramRoute.build(tramData, {}));
@@ -329,10 +331,8 @@ function showCampusBuilding(b) {
     return hp;
   });
   const all = new Float32Array(parts.reduce((q, p) => q + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(all, 3));
-  highlight = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#FFD400', transparent: true, opacity: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide }));
-  highlight.renderOrder = 8; scene.add(highlight); selected = true;
   const H = Math.max(...rows.map((r) => r.h));
+  spot.show(all, rows.map((r) => r.ring), H); focusLabel(b.id); selected = true;
   lastCampus = { b, rings: rows.map((r) => r.ring), H };
   $('#info').innerHTML = '<h3>' + esc(b.name) + ' (' + b.code + ')</h3><div class="sub">TU Dresden' + (b.address ? ' · ' + esc(b.address) : '') + '</div>'
     + '<div class="row"><span>Height</span><b>' + H.toFixed(1) + ' m</b></div><div class="row"><span>Parts</span><b>' + rows.length + '</b></div>';
@@ -492,7 +492,12 @@ search.addEventListener('blur', () => setTimeout(() => (results.style.display = 
 // ---------- inspector ----------
 const ray = new THREE.Raycaster();
 let highlight = null, selected = false;
-function clearSelection() { if (highlight) { scene.remove(highlight); highlight.geometry.dispose(); highlight = null; } selected = false; floorStack.clear(); indoorView.clear(); lastRoom = null; }
+function clearSelection() { if (highlight) { scene.remove(highlight); highlight.geometry.dispose(); highlight = null; } selected = false; floorStack.clear(); indoorView.clear(); spot.clear(); focusLabel(null); lastRoom = null; }
+/** while a building is in the spotlight, the other labels fade and its own label glows */
+function focusLabel(id) {
+  document.body.classList.toggle('spot', !!id);
+  for (const it of labels.items) it.el.classList.toggle('focus', !!id && it.k === 'campus' && it.id === id);
+}
 /** directions: the start point picked on the map (a building or the ground) */
 function pickStart(cx, cy) {
   const r = canvas.getBoundingClientRect();
@@ -776,7 +781,8 @@ function frame() {
   if (mode === 'boat' && boat.bumped) { boundary.hit(boat.x, 6, boat.z); boat.bumped = false; }
   if (mode === 'bike' && bike.bumped) { boundary.hit(bike.x, 2, bike.z); bike.bumped = false; }
   if (mode === 'car' && car.bumped) { boundary.hit(car.x, 2, car.z); car.bumped = false; }
-  if (campusStyle) campusStyle.update(time, env.nightF);
+  if (campusStyle) campusStyle.update(time, env.nightF, spot.k);
+  spot.update(dt, time, env.nightF, !!indoorView.focusG); indoorView.update(time, env.nightF);
   court.setNight(env.nightF);
   env.update(time, focus, range, vh);
   labels.update();
@@ -790,4 +796,4 @@ function frame() {
 progress(100, 'Ready');
 requestAnimationFrame(frame);
 setTimeout(() => { $('#load').style.opacity = 0; setTimeout(() => $('#load').remove(), 700); showHint(); }, 150);
-window.__dresden = { route, campusStyle, campus, people, leaves, race, hoops, court, tramNet, tramGame, photo, penalty, sportsWorld, startPenalty: (i = 0) => { nextPitch = sportsWorld.pitches[i].userData.pitch; setMode('penalty'); }, scene, camera, controls, world, env, fly, boat, bike, car, setMode, setSeason, flyTo, renderer, keys };
+window.__dresden = { spot, indoorView, route, campusStyle, campus, people, leaves, race, hoops, court, tramNet, tramGame, photo, penalty, sportsWorld, startPenalty: (i = 0) => { nextPitch = sportsWorld.pitches[i].userData.pitch; setMode('penalty'); }, scene, camera, controls, world, env, fly, boat, bike, car, setMode, setSeason, flyTo, renderer, keys };

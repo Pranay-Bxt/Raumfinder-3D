@@ -262,6 +262,11 @@
   #uiRestore { display: none; position: fixed; top: 12px; right: 12px; z-index: 30; }
   body.noui #route, body.noui #brand, body.noui #top, body.noui #left, body.noui #drawer, body.noui #credit, body.noui #campus, body.noui #hint { display: none !important; }
   body.noui #uiRestore { display: block; }
+  /* ---- spotlight on a searched building ---- */
+  #labels .lbl { transition: opacity .5s; }
+  body.spot #labels .lbl:not(.focus) { opacity: .3; }
+  body.spot #labels .lbl.focus { z-index: 3; font-size: 14px; padding: 3px 12px; box-shadow: 0 0 0 2px #111, 0 0 22px 6px rgba(255,212,0,.75); animation: lblPulse 1.6s ease-in-out infinite; }
+  @keyframes lblPulse { 50% { box-shadow: 0 0 0 2px #111, 0 0 34px 12px rgba(255,212,0,.95); } }
   /* ---- walking directions ---- */
   #route { display: none; top: 74px; left: 12px; width: 310px; max-height: calc(100vh - 330px); min-height: 160px; flex-direction: column; gap: 6px; padding: 10px 12px; z-index: 6; overflow: hidden; }
   #route.on { display: flex; }

@@ -11,6 +11,7 @@ export class Labels {
       const el = document.createElement('div');
       el.className = 'lbl lbl-' + l.k + (l.k === 'poi' ? ' p' + l.p : '');
       el.textContent = l.n;
+      if (l.id) el.dataset.id = l.id;
       el.style.display = 'none';
       el.addEventListener('click', () => onPick(l));
       container.appendChild(el);
